@@ -67,6 +67,13 @@
     executable: /bin/bash
   notify: Restart containerd
 
+- name: Enable SystemdCgroup for runc - Required to match with kubelet
+  become: true
+  ansible.builtin.replace:
+    path: /etc/containerd/config.toml
+    regexp: '(\s*SystemdCgroup\s*=\s*)false'
+    replace: '\1true'
+
 - name: Ensure apt keyrings directory exists
   become: true
   ansible.builtin.file:
