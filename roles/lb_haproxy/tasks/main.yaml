@@ -1,0 +1,32 @@
+- name: Install HAProxy
+  become: true
+  ansible.builtin.apt:
+    name: haproxy
+    state: present
+    update_cache: true
+
+- name: Ensure HAProxy runtime socket directory exists
+  become: true
+  ansible.builtin.file:
+    state: directory
+    path: /run/haproxy
+    owner: haproxy
+    group: haproxy
+    mode: "0755"
+
+- name: Render HapProxy configuration for k8s api
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "haproxy -c -f %s"
+  notify: Reload haproxy
+
+- name: Ensure HAProxy service is enabled and started
+  become: true
+  ansible.builtin.service:
+    name: haproxy
+    state: started
+    enabled: true

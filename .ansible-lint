@@ -1,0 +1,7 @@
+profile: basic
+mock_modules:
+  - community.libvirt.virt
+kinds:
+  - playbook: playbooks/*.yml
+  - yaml: "*.yaml"
+skip_list: []

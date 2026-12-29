@@ -1,0 +1,2 @@
+kvm_cleanup_vm_root_dir: "/var/lib/libvirt/images"
+kvm_cleanup_remove_base_image: false

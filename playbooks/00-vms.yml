@@ -1,0 +1,6 @@
+- name: Provision KVM virtual machines
+  hosts: kmv_host
+  connection: local
+  gather_facts: false
+  roles:
+    - kvm_provision

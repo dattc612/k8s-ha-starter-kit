@@ -1,0 +1,6 @@
+- name: Destroy KVM virtual machines and cleanup artifacts
+  hosts: kmv_host
+  connection: local
+  gather_facts: false
+  roles:
+    - kvm_cleanup

@@ -1,0 +1,75 @@
+- name: Create required host packages/dirs
+  ansible.builtin.file:
+    path: "{{ cloud_init_dir }}/{{ item.key }}"
+    state: directory
+    mode: "0775"
+  loop: "{{ vm_specs | dict2items }}"
+
+- name: Download Debian cloud base image (if missing)
+  become: true
+  ansible.builtin.get_url:
+    url: "{{ base_image_url }}"
+    dest: "{{ base_image_path }}"
+    mode: "0644"
+
+- name: Render cloud-init meta-data
+  ansible.builtin.template:
+    src: meta-data.j2
+    dest: "{{ cloud_init_dir }}/{{ item.key }}/meta-data"
+    mode: "0644"
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Render cloud-init user-data
+  ansible.builtin.template:
+    src: user-data.j2
+    dest: "{{ cloud_init_dir }}/{{ item.key }}/user-data"
+    mode: "0644"
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Render cloud-init network-config
+  ansible.builtin.template:
+    src: network-config.j2
+    dest: "{{ cloud_init_dir }}/{{ item.key }}/network-config"
+    mode: "0644"
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Create cloud-init seed ISO
+  ansible.builtin.command:
+    cmd: >
+      cloud-localds -N {{ cloud_init_dir }}/{{ item.key }}/network-config
+      {{ cloud_init_dir }}/{{ item.key }}/seed.iso
+      {{ cloud_init_dir }}/{{ item.key }}/user-data
+      {{ cloud_init_dir }}/{{ item.key }}/meta-data
+    creates: "{{ cloud_init_dir }}/{{ item.key }}/seed.iso"
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Create VM root disk backed by base image
+  become: true
+  ansible.builtin.command:
+    cmd: >
+      qemu-img create -f qcow2 -F qcow2 -b {{ base_image_path }}
+      {{ vm_root_dir }}/{{ item.key }}.qcow2 {{ item.value.disk_gb }}G
+    creates: "{{ vm_root_dir }}/{{ item.key }}.qcow2"
+  loop: "{{ vm_specs | dict2items }}"
+
+- name: Define and start KVM VMs
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    command: define
+    xml: "{{ lookup('template', 'vm-domain.xml.j2') }}"
+  loop: "{{ vm_specs | dict2items }}"
+
+- name: Start KVM VMs
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    name: "{{ item.key }}"
+    state: running
+  loop: "{{ vm_specs | dict2items }}"

@@ -1,0 +1,5 @@
+- name: Reload haproxy
+  become: true
+  ansible.builtin.service:
+    name: haproxy
+    state: restarted

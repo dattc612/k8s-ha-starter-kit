@@ -1,0 +1,4 @@
+lb_haproxy_frontend_port: 6443
+lb_haproxy_backend_port: 6443
+lb_haproxy_control_plane_group: "control_planes"
+lb_haproxy_stats_socket: "/run/haproxy/admin.sock"

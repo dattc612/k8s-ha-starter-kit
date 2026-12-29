@@ -1,0 +1,65 @@
+- name: Query existing libvirt domains
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    command: list_vms
+  register: kvm_cleanup_libvirt_vms
+
+- name: Force-stop running KVM VMs
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    name: "{{ item.key }}"
+    state: destroyed
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: item.key in (kvm_cleanup_libvirt_vms.list_vms | default([]))
+  failed_when: false
+
+- name: Undefine KVM VMs
+  community.libvirt.virt:
+    uri: "{{ libvirt_uri }}"
+    command: undefine
+    name: "{{ item.key }}"
+    flags: "{{ omit }}"
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: item.key in (kvm_cleanup_libvirt_vms.list_vms | default([]))
+  failed_when: false
+
+- name: Remove VM root qcow2 disks
+  become: true
+  ansible.builtin.file:
+    path: "{{ kvm_cleanup_vm_root_dir | regex_replace('^/+', '/') }}/{{ item.key }}.qcow2"
+    state: absent
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Remove legacy /var/lib/libvirt/images qcow2 disks if root dir differs
+  become: true
+  ansible.builtin.file:
+    path: "/var/lib/libvirt/images/{{ item.key }}.qcow2"
+    state: absent
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: (kvm_cleanup_vm_root_dir | regex_replace('^/+', '/')) != '/var/lib/libvirt/images'
+
+- name: Remove per-VM cloud-init seed directories
+  become: true
+  ansible.builtin.file:
+    path: "{{ cloud_init_dir }}/{{ item.key }}"
+    state: absent
+  loop: "{{ vm_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Optionally remove shared Debian cloud base image
+  become: true
+  ansible.builtin.file:
+    path: "{{ base_image_path }}"
+    state: absent
+  when:
+    - kvm_cleanup_remove_base_image | bool
+    - base_image_path is defined

@@ -1,0 +1,38 @@
+libvirt_uri: "qemu:///system"
+libvirt_pool: "default"
+libvirt_network: "default"
+base_image_url: "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
+base_image_path: "/var/lib/libvirt/images/debian-12-base.qcow2"
+vm_root_dir: "/var/lib/libvirt/images"
+cloud_init_dir: "/tmp/k8s-ha-cloudinit"
+ssh_pub_key_path: "~/.ssh/id_ed25519.pub"
+vm_user: "admin"
+
+k8s_vip_ip: "192.168.122.10"
+k8s_api_port: 6443
+
+vm_specs:
+  k8s-lb-1:
+    ip: "192.168.122.10"
+    vcpu: 1
+    ram_mb: 512
+    disk_gb: 10
+    role: "lb"
+  k8s-cp-1:
+    ip: "192.168.122.11"
+    vcpu: 1
+    ram_mb: 1024
+    disk_gb: 10
+    role: "control_plane"
+  k8s-cp-2:
+    ip: "192.168.122.12"
+    vcpu: 1
+    ram_mb: 1024
+    disk_gb: 10
+    role: "control_plane"
+  k8s-wk-1:
+    ip: "192.168.122.13"
+    vcpu: 1
+    ram_mb: 1024
+    disk_gb: 10
+    role: "worker"

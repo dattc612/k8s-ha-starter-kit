@@ -1,0 +1,6 @@
+- name: Join worker node to Kubernetes cluster
+  become: true
+  ansible.builtin.command:
+    cmd: "{{ hostvars[groups[k8s_ha_init_control_plane_group][0]]['k8s_ha_init_worker_join_cmd'] }}"
+  args:
+    creates: /etc/kubernetes/kubelet.conf

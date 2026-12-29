@@ -1,0 +1,10 @@
+- name: Join additional control-plane node to HA cluster
+  become: true
+  ansible.builtin.command:
+    cmd: >
+      {{ hostvars[groups[k8s_ha_init_control_plane_group][0]]['k8s_ha_init_worker_join_cmd'] }}
+      --control-plane
+      --certificate-key {{ hostvars[groups[k8s_ha_init_control_plane_group][0]]['k8s_ha_init_cert_key'] }}
+      --ignore-preflight-errors=Mem,NumCPU
+  args:
+    creates: /etc/kubernetes/kubelet.conf

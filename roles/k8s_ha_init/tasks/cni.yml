@@ -1,0 +1,10 @@
+- name: Deploy Flannel CNI manifest
+  become: true
+  ansible.builtin.command:
+    cmd: >
+      kubectl --kubeconfig /etc/kubernetes/admin.conf
+      apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"
+  register: k8s_ha_init_flannel_apply
+  changed_when: "'created' in k8s_ha_init_flannel_apply.stdout or 'configured' in k8s_ha_init_flannel_apply.stdout"

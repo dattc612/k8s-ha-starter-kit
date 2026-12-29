@@ -1,0 +1,62 @@
+- name: Check if cluster is already initialized on primary control plane
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  register: k8s_ha_init_admin_conf
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"
+
+- name: Render kubeadm init configuration
+  become: true
+  ansible.builtin.template:
+    src: kubeadm-config.yaml.j2
+    dest: /etc/kubernetes/kubeadm-config.yaml
+    mode: "0644"
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"
+  when: not k8s_ha_init_admin_conf.stat.exists
+
+- name: Run kubeadm init on primary control plane
+  become: true
+  ansible.builtin.command:
+    cmd: kubeadm init --config /etc/kubernetes/kubeadm-config.yaml --upload-certs --ignore-preflight-errors=Mem,NumCPU
+  register: k8s_ha_init_result
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"
+  when: not k8s_ha_init_admin_conf.stat.exists
+
+- name: Ensure kubectl kubeconfig exists for admin user on control planes
+  become: true
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mkdir -p /home/{{ k8s_ha_init_admin_user }}/.kube
+    cp -f /etc/kubernetes/admin.conf /home/{{ k8s_ha_init_admin_user }}/.kube/config
+    chown -R {{ k8s_ha_init_admin_user }}:{{ k8s_ha_init_admin_user }} /home/{{ k8s_ha_init_admin_user }}/.kube
+  args:
+    executable: /bin/bash
+  when: inventory_hostname == groups[k8s_ha_init_control_plane_group][0]
+
+- name: Upload certificates and capture certificate key
+  become: true
+  ansible.builtin.command:
+    cmd: kubeadm init phase upload-certs --upload-certs
+  register: k8s_ha_init_cert_key_raw
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"
+  changed_when: false
+  when: (groups[k8s_ha_init_control_plane_group] | length) > 1
+
+- name: Create bootstrap join command
+  become: true
+  ansible.builtin.command:
+    cmd: kubeadm token create --print-join-command
+  register: k8s_ha_init_join_cmd
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"
+  changed_when: false
+
+- name: Store join facts on primary control plane
+  ansible.builtin.set_fact:
+    k8s_ha_init_cert_key: "{{ (k8s_ha_init_cert_key_raw.stdout_lines | last | default('')) | trim }}"
+    k8s_ha_init_worker_join_cmd: "{{ k8s_ha_init_join_cmd.stdout | trim }}"
+  run_once: true
+  delegate_to: "{{ groups[k8s_ha_init_control_plane_group][0] }}"

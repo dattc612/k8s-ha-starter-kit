@@ -1,0 +1,22 @@
+#cloud-config
+hostname: {{ item.key }}
+manage_etc_hosts: true
+timezone: Asia/Ho_Chi_Minh
+users:
+  - name: {{ vm_user }}
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    groups: [sudo]
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - {{ lookup('file', ssh_pub_key_path) }}
+    lock_passwd: false
+    plain_text_passwd: "admin"
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - curl
+  - ca-certificates
+  - vim
+runcmd:
+  - systemctl enable --now qemu-guest-agent

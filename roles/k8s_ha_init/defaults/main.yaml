@@ -1,0 +1,12 @@
+k8s_ha_init_repo_minor: "1.37"
+k8s_ha_init_version: "1.37.4-1.1"
+k8s_ha_init_repo_key_url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_ha_init_repo_minor }}/deb/Release.key"
+k8s_ha_init_repo_keyring: "/etc/apt/keyrings/kubernetes-apt-keyring.gpg"
+
+k8s_ha_init_lb_host: "{{ hostvars[groups['lb'][0]]['ansible_host'] }}"
+k8s_ha_init_lb_port: 6443
+k8s_ha_init_pod_subnet: "10.244.0.0/16"
+k8s_ha_init_service_subnet: "10.96.0.0/12"
+k8s_ha_init_control_plane_group: "control_planes"
+k8s_ha_init_worker_group: "kube_workers"
+k8s_ha_init_admin_user: "{{ vm_user | default('admin') }}"
