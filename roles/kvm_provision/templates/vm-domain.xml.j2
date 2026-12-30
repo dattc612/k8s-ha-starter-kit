@@ -20,7 +20,7 @@
     </disk>
     <disk type='file' device='disk'>
       <driver name='qemu' type='raw'/>
-      <source file='{{ cloud_init_dir }}/{{ item.key }}/seed.iso'/>
+      <source file='{{ vm_root_dir }}/{{ item.key }}-seed.iso'/>
       <target dev='vdb' bus='virtio'/>
       <readonly/>
     </disk>

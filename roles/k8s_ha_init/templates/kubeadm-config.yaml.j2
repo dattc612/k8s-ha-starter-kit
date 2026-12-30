@@ -1,9 +1,60 @@
+{% if 'etcd' in group_names %}
+apiVersion: "kubeadm.k8s.io/v1beta4"
+kind: InitConfiguration
+nodeRegistration:
+    name: "{{ etcd_node_name }}"
+localAPIEndpoint:
+    advertiseAddress: "{{ etcd_node_ip }}"
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+etcd:
+  local:
+    serverCertSANs:
+      - "{{ etcd_node_ip }}"
+    peerCertSANs:
+      - "{{ etcd_node_ip }}"
+    extraArgs:
+      - name: initial-cluster
+        value: "{% for host in k8s_etcd_hosts %}{{ host }}=https://{{ hostvars[host]['ansible_host'] }}:2380{% if not loop.last %},{% endif %}{% endfor %}"
+      - name: initial-cluster-state
+        value: "new"
+      - name: name
+        value: "{{ etcd_node_name }}"
+      - name: listen-peer-urls
+        value: "https://{{ etcd_node_ip }}:2380"
+      - name: listen-client-urls
+        value: "https://{{ etcd_node_ip }}:2379"
+      - name: advertise-client-urls
+        value: "https://{{ etcd_node_ip }}:2379"
+      - name: initial-advertise-peer-urls
+        value: "https://{{ etcd_node_ip }}:2380"
+---
+{% else %}
+
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 controlPlaneEndpoint: "{{ k8s_ha_init_lb_host }}:{{ k8s_ha_init_lb_port }}"
 networking:
   podSubnet: "{{ k8s_ha_init_pod_subnet }}"
   serviceSubnet: "{{ k8s_ha_init_service_subnet }}"
+{% if k8s_ha_init_external_etcd | bool %}
+etcd:
+  external:
+    endpoints:
+{% for host in groups[k8s_ha_init_etcd_group] %}
+      - "https://{{ hostvars[host]['ansible_host'] }}:2379"
+{% endfor %}
+    caFile: /etc/kubernetes/pki/etcd/ca.crt
+    certFile: /etc/kubernetes/pki/apiserver-etcd-client.crt
+    keyFile: /etc/kubernetes/pki/apiserver-etcd-client.key
+{% else %}
+etcd:
+  local:
+    extraArgs:
+      - name: log-level
+        value: debug
+{% endif %}
 ---
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
@@ -14,3 +65,5 @@ nodeRegistration:
   ignorePreflightErrors:
     - Mem
     - NumCPU
+
+{% endif %}

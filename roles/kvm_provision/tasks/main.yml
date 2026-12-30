@@ -1,9 +1,13 @@
+- name: Build effective VM specs
+  ansible.builtin.set_fact:
+    kvm_provision_effective_vm_specs: "{{ vm_specs | combine(etcd_vm_specs | default({}) if (enable_external_etcd | default(false) | bool) else {}) }}"
+
 - name: Create required host packages/dirs
   ansible.builtin.file:
     path: "{{ cloud_init_dir }}/{{ item.key }}"
     state: directory
     mode: "0775"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
 
 - name: Download Debian cloud base image (if missing)
   become: true
@@ -17,7 +21,7 @@
     src: meta-data.j2
     dest: "{{ cloud_init_dir }}/{{ item.key }}/meta-data"
     mode: "0644"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
@@ -26,7 +30,7 @@
     src: user-data.j2
     dest: "{{ cloud_init_dir }}/{{ item.key }}/user-data"
     mode: "0644"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
@@ -35,19 +39,20 @@
     src: network-config.j2
     dest: "{{ cloud_init_dir }}/{{ item.key }}/network-config"
     mode: "0644"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
 - name: Create cloud-init seed ISO
+  become: true
   ansible.builtin.command:
     cmd: >
       cloud-localds -N {{ cloud_init_dir }}/{{ item.key }}/network-config
-      {{ cloud_init_dir }}/{{ item.key }}/seed.iso
+      {{ vm_root_dir }}/{{ item.key }}-seed.iso
       {{ cloud_init_dir }}/{{ item.key }}/user-data
       {{ cloud_init_dir }}/{{ item.key }}/meta-data
-    creates: "{{ cloud_init_dir }}/{{ item.key }}/seed.iso"
-  loop: "{{ vm_specs | dict2items }}"
+    creates: "{{ vm_root_dir }}/{{ item.key }}-seed.iso"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
@@ -58,18 +63,18 @@
       qemu-img create -f qcow2 -F qcow2 -b {{ base_image_path }}
       {{ vm_root_dir }}/{{ item.key }}.qcow2 {{ item.value.disk_gb }}G
     creates: "{{ vm_root_dir }}/{{ item.key }}.qcow2"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
 
 - name: Define and start KVM VMs
   community.libvirt.virt:
     uri: "{{ libvirt_uri }}"
     command: define
     xml: "{{ lookup('template', 'vm-domain.xml.j2') }}"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"
 
 - name: Start KVM VMs
   community.libvirt.virt:
     uri: "{{ libvirt_uri }}"
     name: "{{ item.key }}"
     state: running
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_provision_effective_vm_specs | dict2items }}"

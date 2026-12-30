@@ -1,0 +1,232 @@
+- name: Install etcd client
+  become: true
+  ansible.builtin.apt:
+    name: etcd-client
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure kubelet systemd drop-in directory exists
+  become: true
+  ansible.builtin.file:
+    path: /usr/lib/systemd/system/kubelet.service.d
+    state: directory
+    mode: "0755"
+
+- name: Render kubelet.conf
+  become: true
+  ansible.builtin.template:
+    src: etcd-kubelet.conf.j2
+    dest: /usr/lib/systemd/system/kubelet.service.d/kubelet.conf
+    mode: "0644"
+  notify: Restart kubelet
+
+- name: Render override systemd service
+  become: true
+  ansible.builtin.template:
+    src: etcd-20-etcd-service-manager.conf.j2
+    dest: /usr/lib/systemd/system/kubelet.service.d/20-etcd-service-manager.conf
+    mode: "0644"
+  notify: Restart kubelet
+
+- name: Set etcd group and primary host facts
+  ansible.builtin.set_fact:
+    k8s_etcd_hosts: "{{ groups[k8s_etcd_group | default('etcd')] }}"
+    k8s_etcd_primary_host: "{{ groups[k8s_etcd_group | default('etcd')][0] }}"
+    k8s_etcd_secondary_hosts: "{{ groups[k8s_etcd_group | default('etcd')][1:] }}"
+    k8s_etcd_cert_phases:
+      - etcd-server
+      - etcd-peer
+      - etcd-healthcheck-client
+      - apiserver-etcd-client
+  run_once: true
+
+- name: Ensure temporary staging directories exist on primary etcd host
+  become: true
+  ansible.builtin.file:
+    path: "/tmp/etcd-init/{{ item }}/pki/etcd"
+    state: directory
+    mode: "0700"
+  loop: "{{ k8s_etcd_hosts }}"
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Render per-node kubeadm etcd configuration on primary etcd host
+  become: true
+  ansible.builtin.template:
+    src: kubeadm-config.yaml.j2
+    dest: "/tmp/etcd-init/{{ item }}/kubeadmcfg.yaml"
+    mode: "0644"
+  vars:
+    etcd_node_name: "{{ item }}"
+    etcd_node_ip: "{{ hostvars[item]['ansible_host'] }}"
+  loop: "{{ k8s_etcd_hosts }}"
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Reset and generate etcd CA on primary etcd host
+  become: true
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+
+      rm -f /etc/kubernetes/pki/etcd/server.* \
+            /etc/kubernetes/pki/etcd/peer.* \
+            /etc/kubernetes/pki/etcd/healthcheck-client.* \
+            /etc/kubernetes/pki/apiserver-etcd-client.*
+
+      kubeadm init phase certs etcd-ca
+    executable: /bin/bash
+    creates: /etc/kubernetes/pki/etcd/ca.crt
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Generate certificates for secondary etcd hosts on primary etcd host
+  become: true
+  ansible.builtin.shell: |
+    set -euo pipefail
+    staging="/tmp/etcd-init/{{ item }}"
+    rm -f /etc/kubernetes/pki/etcd/server.* \
+          /etc/kubernetes/pki/etcd/peer.* \
+          /etc/kubernetes/pki/etcd/healthcheck-client.* \
+          /etc/kubernetes/pki/apiserver-etcd-client.*
+    rm -rf "${staging}/pki"
+    mkdir -p "${staging}/pki/etcd"
+
+    for phase in {{ k8s_etcd_cert_phases | join(' ') }}; do
+      kubeadm init phase certs "${phase}" --config="${staging}/kubeadmcfg.yaml"
+    done
+    cp -f /etc/kubernetes/pki/etcd/ca.crt "${staging}/pki/etcd/"
+    cp -f /etc/kubernetes/pki/etcd/server.* \
+          /etc/kubernetes/pki/etcd/peer.* \
+          /etc/kubernetes/pki/etcd/healthcheck-client.* \
+          "${staging}/pki/etcd/"
+    cp -f /etc/kubernetes/pki/apiserver-etcd-client.* "${staging}/pki/"
+    rm -f /etc/kubernetes/pki/etcd/server.* \
+          /etc/kubernetes/pki/etcd/peer.* \
+          /etc/kubernetes/pki/etcd/healthcheck-client.* \
+          /etc/kubernetes/pki/apiserver-etcd-client.*
+  args:
+    executable: /bin/bash
+  loop: "{{ k8s_etcd_secondary_hosts }}"
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Generate certificates for primary etcd host
+  become: true
+  ansible.builtin.command:
+    cmd: "kubeadm init phase certs {{ item }} --config=/tmp/etcd-init/{{ k8s_etcd_primary_host }}/kubeadmcfg.yaml"
+    creates: "{{ '/etc/kubernetes/pki/apiserver-etcd-client.crt' if item == 'apiserver-etcd-client' else '/etc/kubernetes/pki/etcd/' ~ (item | regex_replace('^etcd-', '')) ~ '.crt' }}"
+  loop: "{{ k8s_etcd_cert_phases }}"
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+  notify: Restart kubelet
+
+- name: Create archive of etcd certs and config
+  become: true
+  community.general.archive:
+    path:
+      - "/tmp/etcd-init/{{ item }}/kubeadmcfg.yaml"
+      - "/tmp/etcd-init/{{ item }}/pki"
+    dest: "/tmp/etcd-init/{{ item }}.tar.gz"
+    format: gz
+    force_archive: true
+  loop: "{{ k8s_etcd_secondary_hosts }}"
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Fetch secondary etcd cert bundles to controller
+  become: true
+  ansible.builtin.fetch:
+    src: "/tmp/etcd-init/{{ item }}.tar.gz"
+    dest: "/tmp/etcd-init/{{ item }}.tar.gz"
+    flat: true
+  loop: "{{ k8s_etcd_secondary_hosts }}"
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Ensure /etc/kubernetes/pki/etcd exists on all etcd nodes
+  become: true
+  ansible.builtin.file:
+    path: /etc/kubernetes/pki/etcd
+    state: directory
+    mode: "0755"
+
+- name: Copy kubeadm etcd config on primary etcd host
+  become: true
+  ansible.builtin.copy:
+    src: "/tmp/etcd-init/{{ k8s_etcd_primary_host }}/kubeadmcfg.yaml"
+    dest: /etc/kubernetes/etcd-kubeadmcfg.yaml
+    remote_src: true
+    mode: "0644"
+  when: inventory_hostname == k8s_etcd_primary_host
+  notify: Restart kubelet
+
+- name: Distribute cert bundle to secondary etcd hosts
+  become: true
+  ansible.builtin.unarchive:
+    src: "/tmp/etcd-init/{{ inventory_hostname }}.tar.gz"
+    dest: /etc/kubernetes/
+  when: inventory_hostname in k8s_etcd_secondary_hosts
+  notify: Restart kubelet
+
+- name: Place kubeadm etcd config on secondary etcd hosts
+  become: true
+  ansible.builtin.copy:
+    src: /etc/kubernetes/kubeadmcfg.yaml
+    dest: /etc/kubernetes/etcd-kubeadmcfg.yaml
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - inventory_hostname in (k8s_etcd_secondary_hosts | default([]))
+  notify: Restart kubelet
+
+- name: Remove temporary CA-free staging copy of kubeadmcfg on secondary etcd hosts
+  become: true
+  ansible.builtin.file:
+    path: /etc/kubernetes/kubeadmcfg.yaml
+    state: absent
+  when: inventory_hostname in (k8s_etcd_secondary_hosts | default([]))
+
+- name: Create static pod manifest for local etcd
+  become: true
+  ansible.builtin.command:
+    cmd: kubeadm init phase etcd local --config=/etc/kubernetes/etcd-kubeadmcfg.yaml
+  notify: Restart kubelet
+
+- name: Flush handlers to apply kubelet drop-in config
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for etcd client port to listen on each etcd host
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: 2379
+    timeout: 120
+
+- name: Verify etcd cluster endpoint health from primary etcd host
+  become: true
+  ansible.builtin.command:
+    cmd: >
+      etcdctl
+      --endpoints={% for host in k8s_etcd_hosts %}https://{{ hostvars[host]['ansible_host'] }}:2379{% if not loop.last %},{% endif %}{% endfor %}
+      --cacert=/etc/kubernetes/pki/etcd/ca.crt
+      --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt
+      --key=/etc/kubernetes/pki/etcd/healthcheck-client.key
+      endpoint health
+  register: k8s_etcd_health
+  changed_when: false
+  retries: 6
+  delay: 5
+  until: k8s_etcd_health.rc == 0
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"
+
+- name: Clean up temporary etcd staging directories on primary etcd host
+  become: true
+  ansible.builtin.file:
+    path: /tmp/etcd-init
+    state: absent
+  run_once: true
+  delegate_to: "{{ k8s_etcd_primary_host }}"

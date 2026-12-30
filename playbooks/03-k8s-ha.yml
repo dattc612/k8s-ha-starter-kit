@@ -1,5 +1,5 @@
 - name: Deploy HA K8S cluster
-  hosts: control_planes:workers
+  hosts: control_planes:workers:etcd
   become: true
   roles:
     - k8s_ha_init

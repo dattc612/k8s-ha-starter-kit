@@ -1,11 +1,18 @@
 - name: Ha K8S deployment preparations
   ansible.builtin.include_tasks: prepares.yml
 
+- name: Initialize etcd cluster
+  ansible.builtin.include_tasks: init_etcd_cluster.yml
+  when:
+    - k8s_ha_init_external_etcd | bool
+    - "'etcd' in group_names"
 - name: Initialize primary control plane
-  ansible.builtin.include_tasks: init.yml
+  ansible.builtin.include_tasks: init_k8s_cluster.yml
+  when:
+    - inventory_hostname == groups[k8s_ha_init_control_plane_group][0]
 
 - name: Deploy CNI before joining remaining nodes
-  ansible.builtin.include_tasks: cni.yml
+  ansible.builtin.include_tasks: deploy_cni.yml
 
 - name: Initialize secondary control plane nodes
   ansible.builtin.include_tasks: join_control_planes.yml
@@ -15,4 +22,4 @@
 
 - name: Join worker nodes
   ansible.builtin.include_tasks: join_workers.yml
-  when: inventory_hostname in (group[k8s_ha_init_worker_group] | default([]))
+  when: inventory_hostname in (groups[k8s_ha_init_worker_group] | default([]))

@@ -1,3 +1,7 @@
+- name: Build effective VM specs including external etcd nodes for cleanup
+  ansible.builtin.set_fact:
+    kvm_cleanup_effective_vm_specs: "{{ vm_specs | combine(etcd_vm_specs | default({})) }}"
+
 - name: Query existing libvirt domains
   community.libvirt.virt:
     uri: "{{ libvirt_uri }}"
@@ -9,7 +13,7 @@
     uri: "{{ libvirt_uri }}"
     name: "{{ item.key }}"
     state: destroyed
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_cleanup_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   when: item.key in (kvm_cleanup_libvirt_vms.list_vms | default([]))
@@ -21,7 +25,7 @@
     command: undefine
     name: "{{ item.key }}"
     flags: "{{ omit }}"
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_cleanup_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   when: item.key in (kvm_cleanup_libvirt_vms.list_vms | default([]))
@@ -32,7 +36,7 @@
   ansible.builtin.file:
     path: "{{ kvm_cleanup_vm_root_dir | regex_replace('^/+', '/') }}/{{ item.key }}.qcow2"
     state: absent
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_cleanup_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
@@ -41,7 +45,7 @@
   ansible.builtin.file:
     path: "/var/lib/libvirt/images/{{ item.key }}.qcow2"
     state: absent
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_cleanup_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   when: (kvm_cleanup_vm_root_dir | regex_replace('^/+', '/')) != '/var/lib/libvirt/images'
@@ -51,7 +55,7 @@
   ansible.builtin.file:
     path: "{{ cloud_init_dir }}/{{ item.key }}"
     state: absent
-  loop: "{{ vm_specs | dict2items }}"
+  loop: "{{ kvm_cleanup_effective_vm_specs | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
